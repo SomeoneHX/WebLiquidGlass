@@ -62,7 +62,7 @@
  *
  * Costs to keep in mind: the SDF loop is one iteration per pixel of
  * `(w + 2*FILTER_PAD) x (h + 2*FILTER_PAD)` per branch, and `canvas.toDataURL('image/png')`
- * runs synchronously per map. Maps are memoised on rounded geometry (`MAP_LIMIT = 32`, FIFO),
+ * runs synchronously per map. Maps are memoised on rounded geometry (`MAP_LIMIT = 96`, FIFO),
  * so two elements of the same size share one bitmap.
  *
  * Chromium only. `url()` inside `backdrop-filter` is a Blink extension: Safari and Firefox
@@ -370,10 +370,8 @@ function clampByte(value) {
  */
 let mapScratch = null;
 /**
- * Returns the element, not the context: `ctx.canvas` is a back-reference a test double is not
- * obliged to model, and `scripts/refraction-probe.mjs` evaluates this file in Node against a stub
- * whose `getContext()` returns only `createImageData` / `putImageData`. Reaching for the element
- * we already hold keeps the core runnable outside a browser.
+ * Returns the element, not the context: `ctx.canvas` is a back-reference, and the element is
+ * already at hand.
  */
 function mapCanvas(width, height) {
     if (!mapScratch)
@@ -1419,7 +1417,7 @@ const DEFAULTS = Object.assign({
   /** `refractionAmount` — the largest pixel shift at the rim. Baked into `feDisplacementMap@scale`. */
   refractionAmount: 22,
   /** `depthEffect` — blend the centripetal direction into the bend gradient. */
-  depthEffect: true,
+  depthEffect: false,
   /**
    * `chromaticAberration` — the seven-tap spectral graph. Costs seven displacement maps
    * AND a 28-primitive filter graph per surface, so it stays off by default here.

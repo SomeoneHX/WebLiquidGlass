@@ -67,8 +67,7 @@ WebLiquidGlass/
 │   └── liquid-glass-refract.user.js  # 从 src/core/glass-filter.ts 提取的独立脚本（§8）
 ├── scripts/
 │   ├── check-userscript.mjs          # 用户脚本的文本不变量
-│   ├── stamp-userscript.mjs          # 发布时写入 @version
-│   └── refraction-probe.mjs          # 折射与性能探针（§13）
+│   └── stamp-userscript.mjs          # 发布时写入 @version
 └── .github/workflows/deploy.yml      # Pages 部署：构建演示 + 发布用户脚本
 ```
 
@@ -265,7 +264,7 @@ window.LiquidGlassRefractConfig = {
 | `blur` / `saturate` / `brightness` | `8` / `1.6` / `1.06` | 与折射同处一条 `backdrop-filter`，必须靠前，裸 `url()` 会被 Chromium 忽略 |
 | `refractionHeight` | `18` | 从边缘向内多深开始弯曲（px） |
 | `refractionAmount` | `22` | 边缘最大位移（px），直接作为 `feDisplacementMap@scale` |
-| `depthEffect` | `true` | 把向心方向混进弯折梯度 |
+| `depthEffect` | `false` | 把向心方向混进弯折梯度 |
 | `chromaticAberration` | `false` | 七分支色散：7 张位移图、28 个图元 |
 | `maxArea` | `490000` | 面积上限，超过则跳过并 warn（SDF 逐像素逐分支，大元素卡主线程） |
 
@@ -274,7 +273,7 @@ window.LiquidGlassRefractConfig = {
 - **染色要自己给**：脚本不改元素自身样式，元素需要半透明背景（如 `background: rgba(255,255,255,.16)`），否则只有透镜没有磨砂色。
 - **形状由 `border-radius` 决定**：圆角从 computed style 读取，胶囊形状写 `border-radius: 50%` 或大圆角；不要用 `clip-path` 裁这个元素，它与 `url()` 一起会把面推回 CPU 光栅化（63.3 → 8.3 fps，§10），且位移图仍按 `border-radius` 生成。
 - **仅 Chromium**：Safari / Firefox 会丢掉含 `url()` 的整条声明，脚本对这类引擎只写纯模糊。
-- **CSP 限制 `img-src` 时不报错**：不允许 `data:` 的页面会拒绝位移图（每个 `<feImage>` 触发一次 `securitypolicyviolation`，控制台没有报错）。脚本用 1×1 PNG 探针检出后整体降级为纯磨砂并 `console.warn`。降级后画面与纯 `blur()` 相同（实测 0 px 差异），失去的是透镜本身。
+- **CSP 限制 `img-src` 时不报错**：不允许 `data:` 的页面会拒绝位移图（每个 `<feImage>` 触发一次 `securitypolicyviolation`，控制台没有报错）。脚本用 1×1 PNG 试加载一次检出后整体降级为纯磨砂并 `console.warn`。降级后画面与纯 `blur()` 相同（实测 0 px 差异），失去的是透镜本身。
 - **祖先元素会截断 backdrop**：带 `filter` / `opacity < 1` / `mask` 的祖先会成为 backdrop root，玻璃只能采到它内部的内容。
 - **静态透镜**：强度变化需要调用方重新设参数。
 
@@ -291,15 +290,13 @@ npm run stage:userscript    # 按 CI 的方式打版到 dist/liquid-glass-refrac
 ./node_modules/.bin/tsc src/core/glass-filter.ts --target es2022 --module esnext --outDir /tmp/strip
 ```
 
-后处理两步：去掉行首的 `export `（`FILTER_PAD` / `isRefractionSupported` / `createGlassFilter` 三处），以及 `svgRoot()` 里改成 `document.body || document.documentElement`，使其能在 `<body>` 之前执行（`@require` 的场景）。改完跑 `npm run check:userscript`、`npm run probe:band`、`npm run probe:render`。
+后处理两步：去掉行首的 `export `（`FILTER_PAD` / `isRefractionSupported` / `createGlassFilter` 三处），以及 `svgRoot()` 里改成 `document.body || document.documentElement`，使其能在 `<body>` 之前执行（`@require` 的场景）。改完跑 `npm run check:userscript`。
 
 首尾的分号守卫用于拼接安全：脚本是一个 IIFE，以 `(` 开头，前一行若是 `someCall()` 会被解析成 `someCall()(function () {…})()`；结尾 `})()` 不带分号会吞掉后面以 `(` 开头的语句。两种合并都是合法 JS，解析器分不出来，所以 `check-userscript.mjs` 按文本断言这两处。
 
-`glass-filter.ts` 不引用 `ctx.canvas`：`probe:map` 的假 canvas 只提供 `createImageData` / `putImageData`，没有 canvas 反向引用。
-
 ## 9. 折射的实测行为
 
-口径与命令见 §13。以下数据来自 headless Chromium（ANGLE Metal / AMD Radeon RX 570）。
+以下数据来自 headless Chromium（ANGLE Metal / AMD Radeon RX 570）。
 
 ### 9.1 量化与零点
 
@@ -317,7 +314,7 @@ npm run stage:userscript    # 按 CI 的方式打版到 dist/liquid-glass-refrac
 
 ### 9.2 坑口与前置模糊
 
-采样位置可以用相位标尺逐列反解（`probe:render`）。`amount = 32`、`refractionHeight = 18`：
+采样位置可用相位标尺逐列反解。`amount = 32`、`refractionHeight = 18`：
 
 | dpr | 沿边框向内的整数偏移（设备 px，每项为一段起点） | 段数 | 相邻最大跳 |
 | --- | --- | --- | --- |
@@ -374,7 +371,7 @@ npm run stage:userscript    # 按 CI 的方式打版到 dist/liquid-glass-refrac
 | 位置 | 做法 |
 | --- | --- |
 | `glassFilter.update()` | 按节点记住上次的 `feDisplacementMap[scale]`，同值不写（滚动时每帧相同，`fe 写入 = 0`） |
-| `buildMap` | 只扫描边界允许的行列，中性灰一次 `Uint32Array.fill` 写入（全扫描对照见 §13） |
+| `buildMap` | 只扫描边界允许的行列，中性灰一次 `Uint32Array.fill` 写入 |
 | `MAP_LIMIT` | 96（一次带色散的按压就要 42 个条目） |
 | `isRefractionSupported()` | 记忆化 |
 | `GlassSurface` 样式写入 | transform / border-radius / 遮罩梯度 / `backdrop-filter` 同值跳过 |
@@ -422,19 +419,3 @@ npm run stage:userscript    # 按 CI 的方式打版到 dist/liquid-glass-refrac
 - 无头环境（`--dump-dom`）会饿死 `rAF`，弹簧动画只出极少帧；判断动画是否在跑应看 inline transform 是否随时间变化。
 - `colorControls` 的 `brightness` 在原版是加法（进颜色矩阵常数项 `t = (0.5 − 0.5c + brightness)·255`），CSS `brightness()` 是乘法，`contrast(0.75)` 的常数比原版大 25.5，暗部偏亮。时钟板已在滤镜内用 `feColorMatrix` 精确实现（§5），其余页面仍是 CSS 版。
 - 可探索的方向：位移图生成移入 Worker；为非 Chromium 引擎加 WebGL 折射回退（需放开零 WebGL 的约束）。
-
-## 13. 探针
-
-`scripts/refraction-probe.mjs` 零依赖：CDP 用内置 `WebSocket`，PNG 用内置 `zlib` 解码，`map` / `band` 两个模式纯 Node。
-
-| 命令 | 内容 |
-| --- | --- |
-| `npm run probe:map` | 编码层：位移图的 8 位阶梯，各目录参数下的整数偏移 |
-| `npm run probe:render` | 采样层：真实 Chromium，相位标尺反解每个输出列的取样位置（`--dpr`、`--bg`、`--blur`、`--probe=shift`） |
-| `npm run probe:band` | 边缘带扫描与全扫描逐字节对照，12 种几何（回归用） |
-| `npm run probe:fidelity` | 13 个目的地 × 7 个字段的渲染指纹，A/B 用；先 `--write` 记录基线，改完 `--baseline` 比对，不一致时退出码 1 |
-| `npm run probe:perf` | §10 的帧率与主线程占用 |
-
-`probe:render` / `probe:fidelity` / `probe:perf` 需要先 `npm run dev`。三者自行查找 Chromium：`CHROME_PATH` 优先，否则扫 `~/.agent-browser`、playwright、puppeteer 的版本缓存，从新到旧。
-
-`probe:fidelity` 为每个目的地启动一个全新浏览器：复用同一标签页会在第三、四个页面之后让渲染进程停止应答 `Runtime.evaluate`。每个目的地失败会被记录并跳过，退出码非零。

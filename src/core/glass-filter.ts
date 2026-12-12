@@ -139,9 +139,8 @@ function detectRefractionSupport(): boolean {
  * float2 normal = normalize(v.gb * 2.0 - 1.0); // gb: unit normal
  * ```
  *
- * Decoding deliberately does **not** live in this module. It stays free of image loading so it
- * can be evaluated outside a browser (`probe:map`) and lifted into the userscript as-is; the
- * caller hands over texels, not a URL.
+ * Decoding deliberately does not live in this module. It stays free of image loading so it can be
+ * lifted into the userscript as-is; the caller hands over texels, not a URL.
  */
 export interface SdfSource {
   /** Identity of the texture — participates in the map cache key. */
@@ -398,10 +397,8 @@ function clampByte(value: number): number {
  */
 let mapScratch: HTMLCanvasElement | null = null
 /**
- * Returns the element, not the context: `ctx.canvas` is a back-reference a test double is not
- * obliged to model, and `scripts/refraction-probe.mjs` evaluates this file in Node against a stub
- * whose `getContext()` returns only `createImageData` / `putImageData`. Reaching for the element
- * we already hold keeps the core runnable outside a browser.
+ * Returns the element, not the context: `ctx.canvas` is a back-reference, and the element is
+ * already at hand.
  */
 function mapCanvas(width: number, height: number): HTMLCanvasElement {
   if (!mapScratch) mapScratch = document.createElement('canvas')

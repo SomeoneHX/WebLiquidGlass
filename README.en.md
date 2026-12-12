@@ -67,8 +67,7 @@ WebLiquidGlass/
 │   └── liquid-glass-refract.user.js  # standalone script extracted from src/core/glass-filter.ts (§8)
 ├── scripts/
 │   ├── check-userscript.mjs          # textual invariants of the userscript
-│   ├── stamp-userscript.mjs          # writes @version on release
-│   └── refraction-probe.mjs          # refraction and performance probes (§13)
+│   └── stamp-userscript.mjs          # writes @version on release
 └── .github/workflows/deploy.yml      # Pages deploy: builds the demo + publishes the userscript
 ```
 
@@ -265,7 +264,7 @@ Hotkeys act on the element under the cursor (`document.elementFromPoint`, indepe
 | `blur` / `saturate` / `brightness` | `8` / `1.6` / `1.06` | Live in the same `backdrop-filter` as the refraction and must come first; a bare `url()` is ignored by Chromium |
 | `refractionHeight` | `18` | How far in from the rim the bend reaches (px) |
 | `refractionAmount` | `22` | Largest displacement at the rim (px), fed to `feDisplacementMap@scale` |
-| `depthEffect` | `true` | Blend the centripetal direction into the bend gradient |
+| `depthEffect` | `false` | Blend the centripetal direction into the bend gradient |
 | `chromaticAberration` | `false` | Seven-branch dispersion: 7 maps, 28 primitives |
 | `maxArea` | `490000` | Area ceiling; larger elements are skipped with a warning (the SDF runs per pixel per branch and janks the main thread) |
 
@@ -274,7 +273,7 @@ Hotkeys act on the element under the cursor (`document.elementFromPoint`, indepe
 - **The tint is yours**: the script does not touch the element's own styles, so it needs a translucent background (e.g. `background: rgba(255,255,255,.16)`), otherwise there is a lens but no frosted colour.
 - **Shape comes from `border-radius`**: the radius is read from computed style, so a capsule is `border-radius: 50%` or a large value. Do not clip the element with `clip-path`: together with `url()` it pushes the surface back onto CPU rasterisation (63.3 → 8.3 fps, §10), and the map still follows `border-radius`.
 - **Chromium only**: Safari / Firefox drop the whole declaration containing `url()`; the script writes plain blur for those engines.
-- **A CSP that restricts `img-src` fails silently**: a page without `data:` refuses the maps (one `securitypolicyviolation` per `<feImage>`, nothing in the console). The script detects it with a 1×1 PNG probe, degrades every surface to plain frosted glass and `console.warn`s. The degraded picture matches plain `blur()` (0 px difference); what is lost is the lens itself.
+- **A CSP that restricts `img-src` fails silently**: a page without `data:` refuses the maps (one `securitypolicyviolation` per `<feImage>`, nothing in the console). The script detects it with a single 1×1 PNG load, degrades every surface to plain frosted glass and `console.warn`s. The degraded picture matches plain `blur()` (0 px difference); what is lost is the lens itself.
 - **Ancestors cut off the backdrop**: any ancestor with `filter` / `opacity < 1` / `mask` becomes a backdrop root and the glass samples only what is inside it.
 - **Static lens**: intensity changes require the caller to re-apply options.
 
@@ -291,15 +290,13 @@ After changing `glass-filter.ts`, regenerate by stripping types with the project
 ./node_modules/.bin/tsc src/core/glass-filter.ts --target es2022 --module esnext --outDir /tmp/strip
 ```
 
-Two post-processing steps: drop the leading `export ` (`FILTER_PAD` / `isRefractionSupported` / `createGlassFilter`), and change `svgRoot()` to `document.body || document.documentElement` so the script can run before `<body>` exists (`@require`). Then run `npm run check:userscript`, `npm run probe:band` and `npm run probe:render`.
+Two post-processing steps: drop the leading `export ` (`FILTER_PAD` / `isRefractionSupported` / `createGlassFilter`), and change `svgRoot()` to `document.body || document.documentElement` so the script can run before `<body>` exists (`@require`). Then run `npm run check:userscript`.
 
 The semicolon guards at both ends make the file safe to concatenate: it is an IIFE starting with `(`, which would merge with a preceding `someCall()` into `someCall()(function () {…})()`, and a closing `})()` without a semicolon would swallow a following statement that starts with `(`. Both merges are valid JavaScript and no parser can tell them apart, so `check-userscript.mjs` asserts them textually.
 
-`glass-filter.ts` does not touch `ctx.canvas`: `probe:map`'s fake canvas provides only `createImageData` / `putImageData`, with no canvas back-reference.
-
 ## 9. Measured refraction behaviour
 
-Method and commands are in §13. The numbers below come from headless Chromium (ANGLE Metal / AMD Radeon RX 570).
+The numbers below come from headless Chromium (ANGLE Metal / AMD Radeon RX 570).
 
 ### 9.1 Quantisation and the zero point
 
@@ -317,7 +314,7 @@ Upstream AGSL samples at float coordinates, so its displacement field is continu
 
 ### 9.2 Rim cliff and pre-blur
 
-Sample positions are recovered per column with a phase ruler (`probe:render`). `amount = 32`, `refractionHeight = 18`:
+Sample positions are recovered per column with a phase ruler. `amount = 32`, `refractionHeight = 18`:
 
 | dpr | integer offsets inward from the rim (device px, one entry per plateau) | plateaus | largest adjacent jump |
 | --- | --- | --- | --- |
@@ -374,7 +371,7 @@ Scrolling in the default build is not limited by the filter: 63.3 fps, the same 
 | Where | What it does |
 | --- | --- |
 | `glassFilter.update()` | remembers the last `feDisplacementMap[scale]` per node and skips a same-value write (identical every frame while scrolling, `fe writes = 0`) |
-| `buildMap` | scans only the rows and columns the bound admits, with one `Uint32Array.fill` for the neutral word (full-scan comparison in §13) |
+| `buildMap` | scans only the rows and columns the bound admits, with one `Uint32Array.fill` for the neutral word |
 | `MAP_LIMIT` | 96 (one chromatic press asks for 42 entries) |
 | `isRefractionSupported()` | memoised |
 | `GlassSurface` style writes | transform / border-radius / mask gradient / `backdrop-filter` skipped when unchanged |
@@ -422,19 +419,3 @@ The lens magnifies what sits behind the lens itself (`backdrop-zoom` takes 1.5×
 - Headless environments (`--dump-dom`) starve `rAF`, so spring animations emit only a few frames; check whether the inline transform changes over time instead of looking at screenshots.
 - Upstream's `colorControls` `brightness` is additive (it lands in the colour matrix constant `t = (0.5 − 0.5c + brightness)·255`), CSS `brightness()` is multiplicative, and `contrast(0.75)` carries a constant 25.5 larger than upstream's, so shadows read bright. The clock plate implements it exactly with `feColorMatrix` inside the filter (§5); every other page still uses the CSS form.
 - Possible directions: move map generation into a Worker; add a WebGL refraction fallback for non-Chromium engines (which would lift the no-WebGL constraint).
-
-## 13. Probes
-
-`scripts/refraction-probe.mjs` has zero dependencies: CDP over the built-in `WebSocket`, PNG decoded with the built-in `zlib`; `map` and `band` are pure Node.
-
-| Command | Content |
-| --- | --- |
-| `npm run probe:map` | encoder: the 8-bit ladder of the map, integer shifts per catalog spec |
-| `npm run probe:render` | sampler: real Chromium, a phase ruler recovering each output column's sample position (`--dpr`, `--bg`, `--blur`, `--probe=shift`) |
-| `npm run probe:band` | rim-band scan against a full scan, byte for byte, 12 geometries (regression) |
-| `npm run probe:fidelity` | render fingerprint of 13 destinations × 7 fields, for A/B; `--write` records a baseline, `--baseline` compares and exits 1 on any mismatch |
-| `npm run probe:perf` | the frame rate and main-thread numbers in §10 |
-
-`probe:render` / `probe:fidelity` / `probe:perf` need `npm run dev` first. All three find their own Chromium: `CHROME_PATH` first, otherwise the version caches of `~/.agent-browser`, playwright and puppeteer, newest first.
-
-`probe:fidelity` starts a fresh browser per destination: reusing one tab stops the renderer answering `Runtime.evaluate` after the third or fourth page. A destination that fails is recorded, skipped, and makes the exit code non-zero.
