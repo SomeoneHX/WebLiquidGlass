@@ -312,6 +312,8 @@ Screenshots inside one step are byte-identical (scale 255 and 764 render alike; 
 
 Upstream AGSL samples at float coordinates, so its displacement field is continuous, with neither the zero-point bias nor the whole-pixel steps. That is the fidelity ceiling on the Web.
 
+Putting `blur()` after `url()` low-passes that staircase; putting it before leaves it at the rim, where it reads as concentric rings. Upstream has neither layer: its field is continuous to begin with.
+
 ### 9.2 Rim cliff and pre-blur
 
 Sample positions are recovered per column with a phase ruler. `amount = 32`, `refractionHeight = 18`:

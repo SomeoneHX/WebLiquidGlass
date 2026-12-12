@@ -312,6 +312,8 @@ npm run stage:userscript    # 按 CI 的方式打版到 dist/liquid-glass-refrac
 
 上游 AGSL 在浮点坐标上取样，位移场连续，没有零点偏差也没有整像素台阶；这是 web 端保真度的上限。
 
+把 `blur()` 放到 `url()` 之后，这条整像素阶梯会被低通掉；放在之前，它原样留在边缘，看起来就是一圈圈等值线。原版两层都没有：它的位移场本来就是连续的。
+
 ### 9.2 坑口与前置模糊
 
 采样位置可用相位标尺逐列反解。`amount = 32`、`refractionHeight = 18`：

@@ -1660,9 +1660,11 @@ function glassify(el, options) {
       const spec = host.spec()
       filter.update(spec, host.opts.refractionAmount)
       // ⚠ A bare `backdrop-filter: url(#id)` is silently ignored by Chromium — the reference is
-      // only honoured when a fixed filter function precedes it. The project appends `blur(0px)`
-      // as a no-op prefix for the same reason; here `base` is empty only if every knob is off.
-      const value = `${base || 'blur(0px)'} url(#${filter.id})`
+      // only honoured when a fixed filter function precedes it, so a no-op `blur(0px)` always
+      // leads (`base` is empty only if every knob is off). The blur itself runs after the
+      // displacement: the map quantises the shift to whole device pixels, and low-passing that
+      // staircase afterwards is what keeps the rim from showing rings.
+      const value = `blur(0px) url(#${filter.id})${base ? ` ${base}` : ''}`
       el.style.backdropFilter = value
       el.style.setProperty('-webkit-backdrop-filter', value)
     },

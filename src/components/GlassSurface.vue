@@ -482,10 +482,12 @@ function applyLensStyle(): void {
     props.captureOverlay?.() ?? null
   )
   // ⚠ A bare `backdrop-filter: url(#id)` is silently ignored by Chromium — the reference is
-  // only honoured when a fixed filter function precedes it — so an empty base still gets a
-  // no-op `blur(0px)` prefix (the magnifier lens has no blur/vibrancy of its own; without
-  // the prefix its entire filter graph never runs, with no console error).
-  const value = `${base || 'blur(0px)'} url(#${glassFilter.id})`
+  // only honoured when a fixed filter function precedes it — so a no-op `blur(0px)` always
+  // leads (the magnifier lens has no blur/vibrancy of its own; without it its entire filter
+  // graph never runs, with no console error). The blur itself runs *after* the displacement:
+  // the map quantises the shift to whole device pixels, and low-passing that staircase
+  // afterwards is what keeps the rim from showing rings.
+  const value = `blur(0px) url(#${glassFilter.id})${base ? ` ${base}` : ''}`
   setStyle(el, 'backdrop-filter', value)
   setStyle(el, '-webkit-backdrop-filter', value)
 }
