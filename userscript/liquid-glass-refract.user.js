@@ -339,11 +339,19 @@ function sdf(x, y, w, h, tl, tr, br, bl) {
     return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
 }
 /**
- * SDF used for the *gradient*, mirroring the shader: the corner radius there is
- * `min(radius * 1.5, min(halfSize))`. For a Capsule the two coincide; for a small radius on a
- * tall box they do not, and the bend fans out.
+ * Writes the normal of the *gradient* field into a shared pair, so the rim loop stays
+ * allocation-free.
+ *
+ * The shader takes the direction from `gradSdRoundedRect` evaluated with
+ * `gradRadius = min(radius * 1.5, min(halfSize))` — a rounder shape than the one the distance is
+ * measured against; for a capsule the two coincide, for a small radius on a tall box they do not
+ * and the bend fans out. That gradient is closed-form: outside the inner rect it points away from
+ * the corner centre, so the normal is `(max(qx, 0), max(qy, 0))` renormalised, and on a straight
+ * edge one component is zero. The four `gradSdf` evaluations this replaces differed from it by a
+ * second-order term: under 0.1° at r = 26.5, below one encoding step.
  */
-function gradSdf(x, y, w, h, tl, tr, br, bl) {
+const gradNormal = { x: 0, y: 0 };
+function normalAt(x, y, w, h, tl, tr, br, bl) {
     const cx = w / 2;
     const cy = h / 2;
     const left = x < cx;
@@ -351,7 +359,21 @@ function gradSdf(x, y, w, h, tl, tr, br, bl) {
     const r = Math.min((top ? (left ? tl : tr) : left ? bl : br) * 1.5, Math.min(cx, cy));
     const qx = Math.abs(x - cx) - (cx - r);
     const qy = Math.abs(y - cy) - (cy - r);
-    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+    const ox = Math.max(qx, 0);
+    const oy = Math.max(qy, 0);
+    const len = Math.hypot(ox, oy);
+    if (len > 0) {
+        gradNormal.x = (left ? -ox : ox) / len;
+        gradNormal.y = (top ? -oy : oy) / len;
+    }
+    else if (qx > qy) {
+        gradNormal.x = left ? -1 : 1;
+        gradNormal.y = 0;
+    }
+    else {
+        gradNormal.x = 0;
+        gradNormal.y = top ? -1 : 1;
+    }
 }
 function clampByte(value) {
     return Math.max(0, Math.min(255, Math.round(value)));
@@ -406,8 +428,12 @@ function buildMap(spec, branch) {
     const hw = w / 2;
     const hh = h / 2;
     const at = (x, y) => sdf(x, y, w, h, tl, tr, br, bl);
-    const gradAt = (x, y) => gradSdf(x, y, w, h, tl, tr, br, bl);
-    /** Rim pixels, collected in pass 1 and encoded in pass 2 once `vmax` is known. */
+    /**
+     * Rim pixels, collected in pass 1 and encoded in pass 2 once `vmax` is known. Only a chromatic
+     * build needs this: with one tap `m = falloff <= 1`, the peak is known in advance, and the
+     * encoded field is written in place.
+     */
+    const singleTap = !spec.chromaticAberration && branch === 0;
     const rim = [];
     let vmax = 0;
     // Neutral grey = "leave this pixel alone".
@@ -429,7 +455,7 @@ function buildMap(spec, branch) {
     new Uint32Array(data.buffer).fill(NEUTRAL_WORD);
     /**
      * Only the rim band is ever non-neutral, and evaluating the SDF is the expensive half of the
-     * build (one `Math.hypot` per pixel, plus four more per rim pixel for the gradient). So the scan
+     * build (one `Math.hypot` per pixel, and one more per rim pixel for the normal). So the scan
      * walks only the rows and columns that can hold a rim pixel; the `fill()` above covers the rest.
      *
      * The bound comes from `sdf` itself. Writing `p = max(qy, 0)` and `q = max(qx, 0)`, it returns
@@ -512,23 +538,19 @@ function buildMap(spec, branch) {
                 // spreading across the whole bezel the way a smoothstep would.
                 const t = Math.min(1, Math.max(0, 1 + d / bezel));
                 const falloff = 1 - Math.sqrt(Math.max(0, 1 - t * t));
-                let gx = gradAt(x + 1, y) - gradAt(x - 1, y);
-                let gy = gradAt(x, y + 1) - gradAt(x, y - 1);
-                let length = Math.hypot(gx, gy);
-                if (length > 0) {
-                    gx /= length;
-                    gy /= length;
-                }
+                normalAt(x, y, w, h, tl, tr, br, bl);
+                let gx = gradNormal.x;
+                let gy = gradNormal.y;
                 if (depth !== 0) {
-                    // `grad + depthEffect * normalize(centeredCoord)`, renormalised — the analytic
-                    // `gradSdRoundedRect` gradient is unit length, and so is this finite-difference one.
+                    // `grad + depthEffect * normalize(centeredCoord)`, renormalised — both terms are unit
+                    // length, so the sum has to be normalised again.
                     const cx = x - hw;
                     const cy = y - hh;
                     const centreLength = Math.hypot(cx, cy);
                     if (centreLength > 0) {
                         gx += cx / centreLength;
                         gy += cy / centreLength;
-                        length = Math.hypot(gx, gy);
+                        const length = Math.hypot(gx, gy);
                         if (length > 0) {
                             gx /= length;
                             gy /= length;
@@ -538,28 +560,39 @@ function buildMap(spec, branch) {
                 // The shader's `dispersionIntensity` — `chromaticAberration` is baked as the constant 1.
                 const dispersion = ((x - hw) * (y - hh)) / (hw * hh);
                 const m = falloff * (1 + branch * dispersion);
-                if (m > vmax)
-                    vmax = m;
-                rim.push({ index, gx, gy, m });
+                if (singleTap) {
+                    // `branch = 0`, so `m = falloff <= 1` and the peak is known without scanning: the field
+                    // reaches 127 at the rim and `scale = 2 · amount` restores the shift. Written here
+                    // instead of collected, which drops both the second pass and one record per pixel.
+                    data[index] = clampByte(128 - gx * m * 127);
+                    data[index + 1] = clampByte(128 - gy * m * 127);
+                }
+                else {
+                    if (m > vmax)
+                        vmax = m;
+                    rim.push({ index, gx, gy, m });
+                }
             }
         }
     }
-    const k = vmax > 0 ? 127 / vmax : 0;
-    for (const pixel of rim) {
-        if (pixel.m <= 0)
-            continue;
-        const s = pixel.m * k;
-        // ⚠️ Inward. `lens()` passes `refractionAmount` with a *negated* sign and `gradient`
-        // points outward, so in the shader `refractedCoord = coord + d * grad` lands farther
-        // *inside* the shape: the rim shows content from deeper within, which is what squeezes
-        // the backdrop at the edge. Sampling outward instead drags the surrounding wallpaper in
-        // — a bright blue wedge appears wherever the backdrop just outside the rim is a
-        // different colour than the backdrop under it.
-        data[pixel.index] = clampByte(128 - pixel.gx * s);
-        data[pixel.index + 1] = clampByte(128 - pixel.gy * s);
+    if (!singleTap) {
+        const k = vmax > 0 ? 127 / vmax : 0;
+        for (const pixel of rim) {
+            if (pixel.m <= 0)
+                continue;
+            const s = pixel.m * k;
+            // ⚠️ Inward. `lens()` passes `refractionAmount` with a *negated* sign and `gradient`
+            // points outward, so in the shader `refractedCoord = coord + d * grad` lands farther
+            // *inside* the shape: the rim shows content from deeper within, which is what squeezes
+            // the backdrop at the edge. Sampling outward instead drags the surrounding wallpaper in
+            // — a bright blue wedge appears wherever the backdrop just outside the rim is a
+            // different colour than the backdrop under it.
+            data[pixel.index] = clampByte(128 - pixel.gx * s);
+            data[pixel.index + 1] = clampByte(128 - pixel.gy * s);
+        }
     }
     ctx.putImageData(image, 0, 0);
-    return { url: canvas.toDataURL('image/png'), vmax: vmax > 0 ? vmax : 1 };
+    return { url: canvas.toDataURL('image/png'), vmax: singleTap || vmax <= 0 ? 1 : vmax };
 }
 /** Displacement map for `spec` and spectral `branch`, memoised — identical shapes share one bitmap. */
 function refractionMap(spec, branch) {

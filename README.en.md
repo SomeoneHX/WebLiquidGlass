@@ -381,16 +381,18 @@ The other cost: holding a `Toggle` for 1.5 s rebuilds 15–18 displacement maps,
 
 ### 10.2 Rebuilding: a geometry change reruns the whole map
 
-Displacement maps are cached by `(width × height, corner radii, refractionHeight, flags, branch)`, so a size or radius change rebuilds the bitmap outright: the rim-band SDF scan, four `gradSdf` evaluations per rim pixel (the direction is a central difference), two passes (rim pixels are collected first because normalisation needs `vmax`), and one synchronous PNG encode. On a 1180×53 surface with `refractionHeight = 20`, an uncached rebuild takes about 27 ms, `toDataURL` included at 3.3 ms (the §10 machine, headless, median of single rebuilds). The two costs grow with different quantities:
+Displacement maps are cached by `(width × height, corner radii, refractionHeight, flags, branch)`, so a size or radius change rebuilds the bitmap outright: the rim-band SDF scan, the normal at every rim pixel, and one synchronous PNG encode. On a 1180×53 surface with `refractionHeight = 20` and `refractionAmount = 30`, an uncached rebuild takes about 12 ms (the §10 machine).
 
 | Cost | Grows with |
 | --- | --- |
 | PNG encode | bitmap area (element size plus `FILTER_PAD` on both sides) |
-| Scan + gradients + write | rim pixel count (40,242 on that surface) |
+| Scan + normal + write | rim pixel count (about 49,000 for that geometry) |
 
 A small surface such as the Toggle thumb is therefore encode-dominated (the 63–80 ms in [§10.1](#101-only-what-a-frame-needs)), and a full-width bar the other way round. While a window is dragged, `ResizeObserver` rebuilds once per frame, and anything past the 16.7 ms budget drops a frame every frame.
 
-The direction field comes from `gradSdf`, whose corner radius is `min(1.5r, min(w, h)/2)` (`Shaders.kt:79`), while `sdf` uses `r`. When `1.5r ≥ min(w, h)/2` the two fields coincide, which a capsule always satisfies: the direction then follows from the SDF analytically, the four central differences no longer enter the result, and the difference stays under 0.1°, below 0.05 px at `refractionAmount = 30` and under one encoding step. The current build takes the central difference unconditionally, so on a capsule those four evaluations are pure overhead. On shapes with a smaller radius the two fields differ and the bend direction comes from the rounder one — upstream behaviour, with no analytic substitute.
+The normal is closed-form: `gradSdf` takes its corner radius from `min(1.5r, min(w, h)/2)` (`Shaders.kt:79`), and outside the corner box the normal is `(max(qx, 0), max(qy, 0))` renormalised, with one component zero on a straight edge. With a single tap `m = falloff ≤ 1`, the peak does not depend on the geometry, and the encode is written as the scan goes; with chromatic aberration the seven taps peak at a value that depends on the geometry and the tap, so the rim pixels are collected, `vmax` found, and a second pass encodes.
+
+A single-tap map tops out at `127 ×` the peak `falloff`, so a smaller `refractionHeight` means a thinner code density. The visible step at the rim is set by the device pixel ([§9.1](#91-quantisation-and-the-zero-point)), which keeps this invisible until `amount` is far larger than the code count.
 
 `FILTER_PAD` is the only quantity that moves bitmap area without moving the rim pixel count: 64 → 0 takes 1308×181 back to 1180×53 and the encode to roughly a quarter, at the cost of no longer sampling the 64 px outside the box.
 
