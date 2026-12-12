@@ -381,20 +381,26 @@ npm run stage:userscript    # 按 CI 的方式打版到 dist/liquid-glass-refrac
 
 ### 10.2 重建：几何一变就整张重跑
 
-位移图按 `(宽 × 高, 圆角, refractionHeight, 标志, 分支)` 缓存，尺寸或圆角一变就整张重来：带内 SDF 扫描、每个边缘像素的法线、一次同步 PNG 编码。`refractionHeight = 20`、`refractionAmount = 30` 的 1180×53 面上，一次未命中的重建约 12 ms（§10 的测试机）。
+位移图按 `(宽 × 高, 圆角, refractionHeight, 标志, 分支, padding)` 缓存，任何一项变了就整张重来：带内 SDF 扫描、每个边缘像素的法线、一次同步 PNG 编码。`refractionHeight = 20`、`refractionAmount = 30` 的 1180×53 面上，一次未命中的重建约 10 ms（§10 的测试机）。
 
 | 成本项 | 随什么增长 |
 | --- | --- |
-| PNG 编码 | 位图面积（元素尺寸 + `FILTER_PAD` 两侧） |
+| PNG 编码 | 位图面积（元素尺寸 + `padding` 两侧） |
 | 扫描 + 法线 + 写图 | 边缘像素数（该几何约 4.9 万个） |
 
 Toggle 拇指那种小面是编码占大头（[§10.1](#101-每帧只做必要的事) 的 63–80 ms），整宽的栏反过来。拖拽窗口时 `ResizeObserver` 每帧触发一次重建，超过 16.7 ms 的帧预算就是每帧掉一帧。
 
-法线是闭式的：`gradSdf` 的圆角半径取 `min(1.5r, min(w, h)/2)`（`Shaders.kt:79`），角盒之外的法线即 `(max(qx, 0), max(qy, 0))` 归一化，直边上一分量为零。单 tap 时 `m = falloff ≤ 1`，峰值与几何无关，编码边扫边写；带色散时七个 tap 的峰值依赖几何与每个 tap，先收集边缘像素求 `vmax`，再编码一遍。
+### 10.3 每个边缘像素要算什么
+
+法线是闭式的：`gradSdf` 的圆角半径取 `min(1.5r, min(w, h)/2)`（`Shaders.kt:79`），角盒之外的法线即 `(max(qx, 0), max(qy, 0))` 归一化，直边上一分量为零。
+
+单 tap 时 `m = falloff ≤ 1`，峰值与几何无关，编码在扫描时直接写入；带色散时七个 tap 的峰值依赖几何与每个 tap，先收集边缘像素求 `vmax`，再编码一遍。
 
 单 tap 的码值上限是峰值 `falloff` 的 127 倍，`refractionHeight` 越小密度越低。坑口的可见台阶由设备像素决定（[§9.1](#91-量化与零点)），`amount` 远大于码值数之前看不出来。
 
-`FILTER_PAD` 是唯一只动位图面积、不动边缘像素数的量：64 → 0 让 1308×181 回到 1180×53，编码降到约四分之一，代价是边缘不再能读到盒外那 64 px 的背景。
+### 10.4 padding 按 blur 推导
+
+采样盒外的只有模糊，`3σ` 就是它的核，所以 `padding = 3 · blur + 1`：`blur(3px)` 的 1180×53 面是 1200×73，`blur(16px)` 的是 1286×99。`RefractionSpec.padding` 可以直接覆盖这个推导，不传时用 `FILTER_PAD = 64`。
 
 ## 11. 宿主页面约束
 

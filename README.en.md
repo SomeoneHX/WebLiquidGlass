@@ -381,20 +381,26 @@ The other cost: holding a `Toggle` for 1.5 s rebuilds 15–18 displacement maps,
 
 ### 10.2 Rebuilding: a geometry change reruns the whole map
 
-Displacement maps are cached by `(width × height, corner radii, refractionHeight, flags, branch)`, so a size or radius change rebuilds the bitmap outright: the rim-band SDF scan, the normal at every rim pixel, and one synchronous PNG encode. On a 1180×53 surface with `refractionHeight = 20` and `refractionAmount = 30`, an uncached rebuild takes about 12 ms (the §10 machine).
+Displacement maps are cached by `(width × height, corner radii, refractionHeight, flags, branch, padding)`, so any change rebuilds the bitmap outright: the rim-band SDF scan, the normal at every rim pixel, and one synchronous PNG encode. On a 1180×53 surface with `refractionHeight = 20` and `refractionAmount = 30`, an uncached rebuild takes about 10 ms (the §10 machine).
 
 | Cost | Grows with |
 | --- | --- |
-| PNG encode | bitmap area (element size plus `FILTER_PAD` on both sides) |
+| PNG encode | bitmap area (element size plus `padding` on both sides) |
 | Scan + normal + write | rim pixel count (about 49,000 for that geometry) |
 
 A small surface such as the Toggle thumb is therefore encode-dominated (the 63–80 ms in [§10.1](#101-only-what-a-frame-needs)), and a full-width bar the other way round. While a window is dragged, `ResizeObserver` rebuilds once per frame, and anything past the 16.7 ms budget drops a frame every frame.
 
-The normal is closed-form: `gradSdf` takes its corner radius from `min(1.5r, min(w, h)/2)` (`Shaders.kt:79`), and outside the corner box the normal is `(max(qx, 0), max(qy, 0))` renormalised, with one component zero on a straight edge. With a single tap `m = falloff ≤ 1`, the peak does not depend on the geometry, and the encode is written as the scan goes; with chromatic aberration the seven taps peak at a value that depends on the geometry and the tap, so the rim pixels are collected, `vmax` found, and a second pass encodes.
+### 10.3 What one rim pixel costs
+
+The normal is closed-form: `gradSdf` takes its corner radius from `min(1.5r, min(w, h)/2)` (`Shaders.kt:79`), and outside the corner box the normal is `(max(qx, 0), max(qy, 0))` renormalised, with one component zero on a straight edge.
+
+With a single tap `m = falloff ≤ 1`, the peak does not depend on the geometry, and the encode is written as the scan goes. With chromatic aberration the seven taps peak at a value that depends on the geometry and the tap, so the rim pixels are collected, `vmax` found, and a second pass encodes.
 
 A single-tap map tops out at `127 ×` the peak `falloff`, so a smaller `refractionHeight` means a thinner code density. The visible step at the rim is set by the device pixel ([§9.1](#91-quantisation-and-the-zero-point)), which keeps this invisible until `amount` is far larger than the code count.
 
-`FILTER_PAD` is the only quantity that moves bitmap area without moving the rim pixel count: 64 → 0 takes 1308×181 back to 1180×53 and the encode to roughly a quarter, at the cost of no longer sampling the 64 px outside the box.
+### 10.4 Padding follows the blur
+
+Only the blur samples outside the box, and `3σ` is its kernel, so `padding = 3 · blur + 1`: a 1180×53 surface with `blur(3px)` gets 1200×73, one with `blur(16px)` gets 1286×99. `RefractionSpec.padding` overrides the derivation; without it, `FILTER_PAD = 64` applies.
 
 ## 11. Host page constraints
 

@@ -452,6 +452,8 @@ function applyLensStyle(): void {
       // On the SDF path this is the *displacement scale* rather than a rebuild trigger — the
       // field it scales is baked into the texture (see `RefractionSpec.sdf`).
       refractionHeight: refraction?.refractionHeight ?? sdf!.refractionHeight,
+      // Only the blur samples outside the box, and three standard deviations is its kernel.
+      padding: Math.ceil(effectScope.blurRadius * 3) + 1,
       depthEffect: refraction?.depthEffect,
       chromaticAberration: refraction?.chromaticAberration,
       sdf: sdf?.texture ?? null,

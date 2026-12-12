@@ -159,6 +159,15 @@ export interface RefractionSpec {
   cornerRadii: readonly number[]
   /** `refractionHeight` — how far in from the rim the bend reaches. */
   refractionHeight: number
+  /**
+   * How far outside the box the filter may sample, in CSS px. Defaults to {@link FILTER_PAD}.
+   *
+   * The blur in the same `backdrop-filter` chain is what needs the margin: displacement is
+   * inward-only, so it never reads outside. A surface with `blur(b)` therefore needs about
+   * `3b`, and a surface with no blur needs almost nothing — the region's area is what a rebuild
+   * pays for, so this is the one knob that trades edge quality for time.
+   */
+  padding?: number
   /** `depthEffect` — blend the centripetal direction into the gradient (Shaders.kt:117). */
   depthEffect?: boolean
   /** `chromaticAberration` — bake the spectral split, use the seven-tap filter graph. */
@@ -315,18 +324,24 @@ const OPAQUE_BLACK_WORD = (() => {
 })()
 
 function mapKey(spec: RefractionSpec, branch: number): string {
+  const pad = padOf(spec)
   // The SDF field is baked into the texture, so neither `refractionHeight` (a scale) nor
   // `lightAngle` (bevel only) can change it — only the box and the texture can. Keeping the
   // rounded-rect key shape here would rebuild the bitmap on every step of an animation that
   // is supposed to be a pure `scale` write.
   if (spec.sdf) {
-    return `sdf|${Math.round(spec.width)}x${Math.round(spec.height)}|${spec.sdf.key}|${branch}`
+    return `sdf|${Math.round(spec.width)}x${Math.round(spec.height)}|${spec.sdf.key}|${branch}|${pad}`
   }
   const r = spec.cornerRadii.map((v) => Math.round(v * 2) / 2).join(',')
   const flags = `${spec.depthEffect ? 1 : 0}${spec.chromaticAberration ? 1 : 0}`
   return `${Math.round(spec.width)}x${Math.round(spec.height)}|${r}|${Math.round(
     spec.refractionHeight
-  )}|${flags}|${branch}`
+  )}|${flags}|${branch}|${pad}`
+}
+
+/** `spec.padding` rounded and clamped; {@link FILTER_PAD} when the caller says nothing. */
+function padOf(spec: RefractionSpec): number {
+  return spec.padding === undefined ? FILTER_PAD : Math.max(0, Math.round(spec.padding))
 }
 
 /**
@@ -439,8 +454,9 @@ function mapCanvas(width: number, height: number): HTMLCanvasElement {
 function buildMap(spec: RefractionSpec, branch: number): MapEntry {
   const w = Math.max(1, Math.round(spec.width))
   const h = Math.max(1, Math.round(spec.height))
-  const cw = w + FILTER_PAD * 2
-  const ch = h + FILTER_PAD * 2
+  const pad = padOf(spec)
+  const cw = w + pad * 2
+  const ch = h + pad * 2
   const canvas = mapCanvas(cw, ch)
   const ctx = canvas.getContext('2d')
   if (!ctx) return { url: '', vmax: 1 }
@@ -511,7 +527,7 @@ function buildMap(spec: RefractionSpec, branch: number): MapEntry {
   const splitX = Math.ceil(centerX)
 
   for (let j = 0; j < ch; j++) {
-    const y = j - FILTER_PAD
+    const y = j - pad
     const top = y < centerY
     const rowBase = j * cw
 
@@ -554,7 +570,7 @@ function buildMap(spec: RefractionSpec, branch: number): MapEntry {
       }
 
       for (let x = from; x < to; x++) {
-        const index = (rowBase + x + FILTER_PAD) * 4
+        const index = (rowBase + x + pad) * 4
         const d = at(x, y)
         // Only the rim bends: drop everything outside the shape and everything deeper than
         // `bezel`, which skips the gradient work for the (large) flat centre.
@@ -731,8 +747,9 @@ function buildSdfMap(spec: RefractionSpec, branch: number): MapEntry {
   const sdf = spec.sdf as SdfSource
   const w = Math.max(1, Math.round(spec.width))
   const h = Math.max(1, Math.round(spec.height))
-  const cw = w + FILTER_PAD * 2
-  const ch = h + FILTER_PAD * 2
+  const pad = padOf(spec)
+  const cw = w + pad * 2
+  const ch = h + pad * 2
   const canvas = mapCanvas(cw, ch)
   const ctx = canvas.getContext('2d')
   if (!ctx) return { url: '', vmax: 1 }
@@ -750,14 +767,14 @@ function buildSdfMap(spec: RefractionSpec, branch: number): MapEntry {
   let vmax = 0
 
   for (let j = 0; j < ch; j++) {
-    const y = j - FILTER_PAD
+    const y = j - pad
     if (y < 0 || y >= h) continue
     // `p = coord / size * sdfTexSize` with `coord` a pixel *centre*, then down to the texel-centre
     // convention `eval` uses.
     const ty = ((y + 0.5) / h) * texH - 0.5
     const rowBase = j * cw
     for (let i = 0; i < cw; i++) {
-      const x = i - FILTER_PAD
+      const x = i - pad
       if (x < 0 || x >= w) continue
       const tx = ((x + 0.5) / w) * texW - 0.5
       const intensity = sdfIntensity(sdf, tx, ty)
@@ -820,8 +837,9 @@ function buildBevelMap(spec: RefractionSpec): MapEntry {
   const ly = Math.sin(angle)
   const w = Math.max(1, Math.round(spec.width))
   const h = Math.max(1, Math.round(spec.height))
-  const cw = w + FILTER_PAD * 2
-  const ch = h + FILTER_PAD * 2
+  const pad = padOf(spec)
+  const cw = w + pad * 2
+  const ch = h + pad * 2
   const canvas = mapCanvas(cw, ch)
   const ctx = canvas.getContext('2d')
   if (!ctx) return { url: '', vmax: 1 }
@@ -836,12 +854,12 @@ function buildBevelMap(spec: RefractionSpec): MapEntry {
   const texW = sdf.width
   const texH = sdf.height
   for (let j = 0; j < ch; j++) {
-    const y = j - FILTER_PAD
+    const y = j - pad
     if (y < 0 || y >= h) continue
     const ty = ((y + 0.5) / h) * texH - 0.5
     const rowBase = j * cw
     for (let i = 0; i < cw; i++) {
-      const x = i - FILTER_PAD
+      const x = i - pad
       if (x < 0 || x >= w) continue
       const intensity = sdfIntensity(sdf, ((x + 0.5) / w) * texW - 0.5, ty)
       if (intensity <= 0) continue
@@ -890,11 +908,11 @@ function bevelMap(spec: RefractionSpec): MapEntry {
  * `feDisplacementMap` runs at a *fixed* `scale = 2·vmax` (the zoom does not participate in
  * the refraction's animation).
  */
-function buildZoomMap(width: number, height: number, zoom: BackdropZoom): MapEntry {
+function buildZoomMap(width: number, height: number, zoom: BackdropZoom, pad: number): MapEntry {
   const w = Math.max(1, Math.round(width))
   const h = Math.max(1, Math.round(height))
-  const cw = w + FILTER_PAD * 2
-  const ch = h + FILTER_PAD * 2
+  const cw = w + pad * 2
+  const ch = h + pad * 2
   const canvas = mapCanvas(cw, ch)
   const ctx = canvas.getContext('2d')
   if (!ctx) return { url: '', vmax: 1 }
@@ -923,7 +941,7 @@ function buildZoomMap(width: number, height: number, zoom: BackdropZoom): MapEnt
   new Uint32Array(data.buffer).fill(NEUTRAL_WORD)
 
   for (let y = 0; y < h; y++) {
-    const rowBase = (y + FILTER_PAD) * cw + FILTER_PAD
+    const rowBase = (y + pad) * cw + pad
     const dy = cy + (y - cy) / k - y
     for (let x = 0; x < w; x++) {
       const index = (rowBase + x) * 4
@@ -936,11 +954,11 @@ function buildZoomMap(width: number, height: number, zoom: BackdropZoom): MapEnt
   return { url: canvas.toDataURL('image/png'), vmax: vmax > 0 ? vmax : 1 }
 }
 
-function zoomMap(width: number, height: number, zoom: BackdropZoom): MapEntry {
-  const key = `z|${Math.round(width)}x${Math.round(height)}|${zoom.factor}`
+function zoomMap(width: number, height: number, zoom: BackdropZoom, pad: number): MapEntry {
+  const key = `z|${Math.round(width)}x${Math.round(height)}|${zoom.factor}|${pad}`
   const hit = mapCache.get(key)
   if (hit !== undefined) return hit
-  const entry = buildZoomMap(width, height, zoom)
+  const entry = buildZoomMap(width, height, zoom, pad)
   if (mapCache.size >= MAP_LIMIT) {
     const oldest = mapCache.keys().next().value
     if (oldest !== undefined) mapCache.delete(oldest)
@@ -1331,8 +1349,8 @@ export function createGlassFilter(): GlassFilterHandle {
       for (const node of nodes) {
         // The flood is the one primitive whose region is *not* the padded box — see below.
         if (node === washFloodEl) continue
-        node.setAttribute('x', String(-FILTER_PAD))
-        node.setAttribute('y', String(-FILTER_PAD))
+        node.setAttribute('x', String(-lastPad))
+        node.setAttribute('y', String(-lastPad))
         node.setAttribute('width', String(lastWidth))
         node.setAttribute('height', String(lastHeight))
       }
@@ -1352,13 +1370,14 @@ export function createGlassFilter(): GlassFilterHandle {
     if (!washFloodEl) return
     washFloodEl.setAttribute('x', '0')
     washFloodEl.setAttribute('y', '0')
-    washFloodEl.setAttribute('width', String(Math.max(0, lastWidth - FILTER_PAD * 2)))
-    washFloodEl.setAttribute('height', String(Math.max(0, lastHeight - FILTER_PAD * 2)))
+    washFloodEl.setAttribute('width', String(Math.max(0, lastWidth - lastPad * 2)))
+    washFloodEl.setAttribute('height', String(Math.max(0, lastHeight - lastPad * 2)))
   }
 
   svgRoot().appendChild(filter)
 
   let lastMapKey = ''
+  let lastPad = FILTER_PAD
   let lastWidth = 0
   let lastHeight = 0
 
@@ -1395,17 +1414,21 @@ export function createGlassFilter(): GlassFilterHandle {
         buildGraph(ca, hasZoom, hasOverlay, hasGain, hasWash, hasColor, hasBevel)
       }
 
-      const width = Math.round(spec.width + FILTER_PAD * 2)
-      const height = Math.round(spec.height + FILTER_PAD * 2)
-      if (width !== lastWidth || height !== lastHeight) {
+      const pad = padOf(spec)
+      const width = Math.round(spec.width + pad * 2)
+      const height = Math.round(spec.height + pad * 2)
+      if (width !== lastWidth || height !== lastHeight || pad !== lastPad) {
+        lastPad = pad
         lastWidth = width
         lastHeight = height
+        filter.setAttribute('x', String(-pad))
+        filter.setAttribute('y', String(-pad))
         filter.setAttribute('width', String(width))
         filter.setAttribute('height', String(height))
         for (const node of nodes) {
           if (node === washFloodEl) continue
-          node.setAttribute('x', String(-FILTER_PAD))
-          node.setAttribute('y', String(-FILTER_PAD))
+          node.setAttribute('x', String(-pad))
+          node.setAttribute('y', String(-pad))
           node.setAttribute('width', String(width))
           node.setAttribute('height', String(height))
         }
@@ -1414,10 +1437,10 @@ export function createGlassFilter(): GlassFilterHandle {
       }
 
       if (hasZoom && zoomDisplacement && zoomMapEl) {
-        const key = `z|${Math.round(spec.width)}x${Math.round(spec.height)}|${zoom!.factor}`
+        const key = `z|${Math.round(spec.width)}x${Math.round(spec.height)}|${zoom!.factor}|${pad}`
         if (key !== zoomKey) {
           zoomKey = key
-          const entry = zoomMap(spec.width, spec.height, zoom!)
+          const entry = zoomMap(spec.width, spec.height, zoom!, pad)
           if (entry.url) zoomMapEl.setAttribute('href', entry.url)
           // Fixed scale — the magnification does not animate with the refraction amount.
           zoomDisplacement.setAttribute('scale', String(entry.vmax * 2))
