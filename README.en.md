@@ -314,7 +314,7 @@ Upstream AGSL samples at float coordinates, so its displacement field is continu
 
 Putting `blur()` after `url()` low-passes that staircase; putting it before leaves it at the rim, where it reads as concentric rings. Upstream has neither layer: its field is continuous to begin with.
 
-### 9.2 Rim cliff and pre-blur
+### 9.2 Rim cliff and blur
 
 Sample positions are recovered per column with a phase ruler. `amount = 32`, `refractionHeight = 18`:
 
@@ -335,14 +335,15 @@ Cliff height depends only on the bezel (`amount = 32`):
 
 `circleMap`'s `1−√(1−t²)` has infinite slope at `t→1`, so the outermost column takes the whole `amount` while its neighbour takes only `falloff(−1)`; the difference is the cliff. Upstream AGSL has the same one. `refractionHeight` is a Kotlin parameter carried over unchanged.
 
-A `blur` ahead of the displacement leaves the geometry alone and only lowers visibility. On a 1-device-px checkerboard at `amount = 14`, the first rim column against the last column outside:
+`blur` runs after the displacement (`blur(0px) url(#…) blur(b) …`), so it lowers the rim staircase and the content's own contrast together. 1 device-pixel checkerboard, 120×120, radius 8, `amount = 30`, `refractionHeight = 20`, peak-to-peak of the red channel over a 100 px vertical run:
 
-| Pre-displacement blur | 0 px | 0.5 px | 1 px | 2 px | 4 px |
+| Blur after displacement | 0 px | 0.5 px | 1 px | 2 px | 4 px |
 | --- | --- | --- | --- | --- | --- |
-| Rim seam contrast (levels) | 127.5 | 84.8 | 64.0 | 64.0 | 64.0 |
-| Backdrop outside the lens | 255.0 | 255.0 | 255.0 | 255.0 | 255.0 |
+| 1 px inside the border | 255 | 139 | 33 | 13 | 7 |
+| 10 px inside the border | 255 | 152 | 42 | 34 | 17 |
+| Backdrop outside the lens | 255 | 255 | 255 | 255 | 255 |
 
-The second row is constant: `blur` only touches the backdrop behind the element. One pixel captures most of the benefit and it saturates. `LiquidToggle` / `LiquidSlider` use `blur(dp(8) × (1 − progress))`, so at full press the blur is zero exactly when the lens is strongest — the worst cell.
+The third row is the invariant: `blur` only acts on what the lens samples, so the checkerboard outside stays at full contrast. One pixel takes a 1-pixel checkerboard down to 13%, enough to hide the staircase; from 2 px the interior washes out too and only a softer edge is left. `LiquidToggle` / `LiquidSlider` use `blur(dp(8) × (1 − progress))`, so the deepest press zeroes the blur while the lens is at its strongest — exactly the step that shows most.
 
 ## 10. Performance
 
