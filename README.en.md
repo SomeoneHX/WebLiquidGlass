@@ -379,6 +379,21 @@ Scrolling in the default build is not limited by the filter: 63.3 fps, the same 
 
 The other cost: holding a `Toggle` for 1.5 s rebuilds 15–18 displacement maps, of which 63–80 ms is in `canvas.toDataURL`, a synchronous PNG encode on the main thread. It spreads across a dozen frames, so frame rate does not show it; it is the one place on that screen that comes close to a hitch. Lowering it is a trade-off either way: move the encode off the frame (`OffscreenCanvas.convertToBlob` + `URL.createObjectURL`, but `blob:` is accepted by fewer CSPs, costing the userscript usable sites), or pre-generate a ladder per `refractionHeight`.
 
+### 10.2 Rebuilding: a geometry change reruns the whole map
+
+Displacement maps are cached by `(width × height, corner radii, refractionHeight, flags, branch)`, so a size or radius change rebuilds the bitmap outright: the rim-band SDF scan, four `gradSdf` evaluations per rim pixel (the direction is a central difference), two passes (rim pixels are collected first because normalisation needs `vmax`), and one synchronous PNG encode. On a 1180×53 surface with `refractionHeight = 20`, an uncached rebuild takes about 27 ms, `toDataURL` included at 3.3 ms (the §10 machine, headless, median of single rebuilds). The two costs grow with different quantities:
+
+| Cost | Grows with |
+| --- | --- |
+| PNG encode | bitmap area (element size plus `FILTER_PAD` on both sides) |
+| Scan + gradients + write | rim pixel count (40,242 on that surface) |
+
+A small surface such as the Toggle thumb is therefore encode-dominated (the 63–80 ms in [§10.1](#101-only-what-a-frame-needs)), and a full-width bar the other way round. While a window is dragged, `ResizeObserver` rebuilds once per frame, and anything past the 16.7 ms budget drops a frame every frame.
+
+The direction field comes from `gradSdf`, whose corner radius is `min(1.5r, min(w, h)/2)` (`Shaders.kt:79`), while `sdf` uses `r`. When `1.5r ≥ min(w, h)/2` the two fields coincide, which a capsule always satisfies: the direction then follows from the SDF analytically, the four central differences no longer enter the result, and the difference stays under 0.1°, below 0.05 px at `refractionAmount = 30` and under one encoding step. The current build takes the central difference unconditionally, so on a capsule those four evaluations are pure overhead. On shapes with a smaller radius the two fields differ and the bend direction comes from the rounder one — upstream behaviour, with no analytic substitute.
+
+`FILTER_PAD` is the only quantity that moves bitmap area without moving the rim pixel count: 64 → 0 takes 1308×181 back to 1180×53 and the encode to roughly a quarter, at the cost of no longer sampling the 64 px outside the box.
+
 ## 11. Host page constraints
 
 These are inherent behaviours of `backdrop-filter` and `mix-blend-mode`, not defects of this library. A host page that violates them loses the refraction, or keeps a correct picture while the surface falls back to CPU rasterisation.
